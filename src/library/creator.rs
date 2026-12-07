@@ -15,7 +15,6 @@ pub struct CreatorId(Uuid);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatorName(String);
 
-
 impl Creator {
     pub fn create(name: CreatorName, accounts: Vec<Account>) -> Result<Self, CreatorError> {
         let mut creator = Self { id: CreatorId::new(), name, accounts: Vec::new() };
@@ -42,7 +41,7 @@ impl Creator {
     }
 
     pub fn add_account(&mut self, account: Account) -> Result<(), CreatorError> {
-        if self.is_contain_account(account.service(), account.handle()) {
+        if self.is_contain_account(account.sns_kind(), account.handle()) {
             return Err(CreatorError::DuplicateAccount);
         }
         self.accounts.push(account);
@@ -50,8 +49,10 @@ impl Creator {
     }
 
     // 作者内で同じサービスかつ同じ識別名のアカウントは持てない
-    fn is_contain_account(&self, service: &Service, handle: &AccountHandle) -> bool {
-        self.accounts.iter().any(|a| a.service() == service && a.handle() == handle)
+    // TODO: ユビキタス言語の制約は「1つのアカウントは1人の作者にだけ属する」（アプリ全体で一意）。
+    //       集約の外での照合が要るので、リポジトリを作るときに「アカウントを追加する」のドメインサービス実装時に判定を追加する
+    fn is_contain_account(&self, sns_kind: &SnsKind, handle: &AccountHandle) -> bool {
+        self.accounts.iter().any(|a| a.sns_kind() == sns_kind && a.handle() == handle)
     }
 }
 
@@ -89,60 +90,40 @@ pub enum CreatorError {
     DuplicateAccount,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
-    id: AccountId,
     handle: AccountHandle,
-    service: Service,
+    sns_kind: SnsKind,
 }
 
 impl Account {
-    pub fn create(handle: AccountHandle, service: Service) -> Self {
-        Self { id: AccountId::new(), handle, service }
-    }
-
-    pub fn reconstruct(id: AccountId, handle: AccountHandle, service: Service) -> Self {
-        Self { id, handle, service }
-    }
-
-    pub fn id(&self) -> &AccountId {
-        &self.id
+    pub fn new(handle: String, sns_kind: SnsKind) -> Result<Self, AccountHandleError> {
+        let handle = AccountHandle::new(handle, &sns_kind)?;
+        Ok(Self { handle, sns_kind })
     }
 
     pub fn handle(&self) -> &AccountHandle {
         &self.handle
     }
 
-    pub fn service(&self) -> &Service {
-        &self.service
-    }
-
-    pub fn change_handle(&mut self, handle: AccountHandle) {
-        self.handle = handle;
+    pub fn sns_kind(&self) -> &SnsKind {
+        &self.sns_kind
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Service { 
+pub enum SnsKind { 
     X,
     Pixiv,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountId(Uuid);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountHandle(String);
 
-impl AccountId {
-    pub fn new() -> Self {
-        Self(Uuid::now_v7())
-    }
-}
-
 impl AccountHandle {
-    pub fn new(handle: String, service: &Service) -> Result<Self, AccountHandleError> {
-        match service {
-            Service::X => {
+    fn new(handle: String, sns_kind: &SnsKind) -> Result<Self, AccountHandleError> {
+        match sns_kind {
+            SnsKind::X => {
                 if handle.len() < 3 || handle.len() > 15 {
                     return Err(AccountHandleError::InvalidHandle)
                 }
@@ -150,7 +131,7 @@ impl AccountHandle {
                     return Err(AccountHandleError::InvalidHandle)
                 }
             }
-            Service::Pixiv => {
+            SnsKind::Pixiv => {
                 // TODO: 取得できる識別子がわかったら規則を追加する
                 if handle.trim().is_empty() {
                     return Err(AccountHandleError::InvalidHandle);
@@ -172,20 +153,12 @@ pub enum AccountHandleError {
 mod test {
     use super::*;
 
-    fn x_handle(handle: &str) -> Result<AccountHandle, AccountHandleError> {
-        AccountHandle::new(handle.to_string(), &Service::X)
-    }
-
     fn x_account(handle: &str) -> Account {
-        Account::create(x_handle(handle).unwrap(), Service::X)
-    }
-
-    fn pixiv_handle(handle: &str) -> Result<AccountHandle, AccountHandleError> {
-        AccountHandle::new(handle.to_string(), &Service::Pixiv)
+        Account::new(handle.to_string(), SnsKind::X).unwrap()
     }
 
     fn pixiv_account(handle: &str) -> Account {
-        Account::create(pixiv_handle(handle).unwrap(), Service::Pixiv)
+        Account::new(handle.to_string(), SnsKind::Pixiv).unwrap()
     }
 
     #[test]
@@ -244,7 +217,8 @@ mod test {
             "Ab_9",
         ];
         for h in cases {
-            assert!(x_handle(h).is_ok(), "有効なはずが通らなかった: {h:?}");
+            let result = Account::new(h.to_string(), SnsKind::X);
+            assert!(result.is_ok(), "有効なはずが通らなかった: {h:?}");
         }
     }
 
@@ -262,7 +236,8 @@ mod test {
             "abé"
         ];
         for h in cases {
-            assert_eq!(x_handle(h), Err(AccountHandleError::InvalidHandle), "無効はなずが通った: {h:?}")
+            let result = Account::new(h.to_string(), SnsKind::X);
+            assert_eq!(result, Err(AccountHandleError::InvalidHandle), "無効なはずが通った: {h:?}")
         }
     }
 
@@ -270,7 +245,7 @@ mod test {
     fn Pixivのアカウントの識別子は空でなければ作成できる() {
         let cases = ["a", "12345678", "あいう", "a-b.c@d"];
         for h in cases {
-            let result = AccountHandle::new(h.to_string(), &Service::Pixiv);
+            let result = Account::new(h.to_string(), SnsKind::Pixiv);
             assert!(result.is_ok(), "有効なはずが通らなかった: {h:?}")
         }
     }
@@ -279,7 +254,7 @@ mod test {
     fn Pixivのアカウント識別は空だとエラーになる() {
         let cases = ["", " "];
         for h in cases {
-            let result = AccountHandle::new(h.to_string(), &Service::Pixiv);
+            let result = Account::new(h.to_string(), SnsKind::Pixiv);
             assert_eq!(result, Err(AccountHandleError::InvalidHandle), "無効なはずが通った: {h:?}")
         }
     }
