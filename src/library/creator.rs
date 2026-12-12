@@ -3,6 +3,7 @@ use thiserror::Error;
 
 const MAX_CREATOR_NAME_LENGTH: usize = 50;
 
+#[derive(Debug)]
 pub struct Creator {
     id: CreatorId,
     name: CreatorName,
@@ -41,18 +42,14 @@ impl Creator {
     }
 
     pub fn add_account(&mut self, account: Account) -> Result<(), CreatorError> {
-        if self.is_contain_account(account.sns_kind(), account.handle()) {
+        // 作者内で同じSNSの種類かつ同じ識別名のアカウントは持てない
+        // TODO: ユビキタス言語の制約は「1つのアカウントは1人の作者にだけ属する」（アプリ全体で一意）。
+        //       集約の外での照合が要るので、リポジトリを作るときに「アカウントを追加する」のドメインサービス実装時に判定を追加する
+        if self.accounts.contains(&account) {
             return Err(CreatorError::DuplicateAccount);
         }
         self.accounts.push(account);
         Ok(())
-    }
-
-    // 作者内で同じサービスかつ同じ識別名のアカウントは持てない
-    // TODO: ユビキタス言語の制約は「1つのアカウントは1人の作者にだけ属する」（アプリ全体で一意）。
-    //       集約の外での照合が要るので、リポジトリを作るときに「アカウントを追加する」のドメインサービス実装時に判定を追加する
-    fn is_contain_account(&self, sns_kind: &SnsKind, handle: &AccountHandle) -> bool {
-        self.accounts.iter().any(|a| a.sns_kind() == sns_kind && a.handle() == handle)
     }
 }
 
@@ -124,7 +121,7 @@ impl AccountHandle {
     fn new(handle: String, sns_kind: &SnsKind) -> Result<Self, AccountHandleError> {
         match sns_kind {
             SnsKind::X => {
-                if handle.len() < 3 || handle.len() > 15 {
+                if handle.len() < 1 || handle.len() > 15 {
                     return Err(AccountHandleError::InvalidHandle)
                 }
                 if handle.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_') {
@@ -213,6 +210,7 @@ mod test {
             "ABC",
             "123",
             "a_b",
+            "ab", // 現行のXの規則ではユーザー名が3文字以上だが、古い規則で作られたユーザー名には2文字以下が存在する
             "___",
             "Ab_9",
         ];
@@ -227,7 +225,6 @@ mod test {
         let over = "a".repeat(16);
         let cases = [
             "",
-            "ab",
             over.as_str(),
             "-",
             "ab-",
