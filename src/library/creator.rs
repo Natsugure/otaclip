@@ -1,5 +1,7 @@
-use uuid::Uuid;
+use crate::library::SnsKind;
+
 use thiserror::Error;
+use uuid::Uuid;
 
 const MAX_CREATOR_NAME_LENGTH: usize = 50;
 
@@ -7,7 +9,7 @@ const MAX_CREATOR_NAME_LENGTH: usize = 50;
 pub struct Creator {
     id: CreatorId,
     name: CreatorName,
-    accounts: Vec<Account>
+    accounts: Vec<Account>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +20,11 @@ pub struct CreatorName(String);
 
 impl Creator {
     pub fn create(name: CreatorName, accounts: Vec<Account>) -> Result<Self, CreatorError> {
-        let mut creator = Self { id: CreatorId::new(), name, accounts: Vec::new() };
+        let mut creator = Self {
+            id: CreatorId::new(),
+            name,
+            accounts: Vec::new(),
+        };
         for account in accounts {
             creator.add_account(account)?;
         }
@@ -62,12 +68,12 @@ impl CreatorId {
 impl CreatorName {
     pub fn new(name: String) -> Result<Self, CreatorNameError> {
         if name.trim().is_empty() {
-            return Err(CreatorNameError::EmptyName)
+            return Err(CreatorNameError::EmptyName);
         }
         if name.chars().count() > MAX_CREATOR_NAME_LENGTH {
             return Err(CreatorNameError::NameTooLong);
         }
-        
+
         Ok(Self(name))
     }
 }
@@ -109,12 +115,6 @@ impl Account {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SnsKind { 
-    X,
-    Pixiv,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountHandle(String);
 
 impl AccountHandle {
@@ -122,10 +122,13 @@ impl AccountHandle {
         match sns_kind {
             SnsKind::X => {
                 if handle.len() < 1 || handle.len() > 15 {
-                    return Err(AccountHandleError::InvalidHandle)
+                    return Err(AccountHandleError::InvalidHandle);
                 }
-                if handle.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_') {
-                    return Err(AccountHandleError::InvalidHandle)
+                if handle
+                    .chars()
+                    .any(|c| !c.is_ascii_alphanumeric() && c != '_')
+                {
+                    return Err(AccountHandleError::InvalidHandle);
                 }
             }
             SnsKind::Pixiv => {
@@ -160,12 +163,18 @@ mod test {
 
     #[test]
     fn 作者名は空だとエラーになる() {
-        assert_eq!(CreatorName::new("".to_string()), Err(CreatorNameError::EmptyName));
+        assert_eq!(
+            CreatorName::new("".to_string()),
+            Err(CreatorNameError::EmptyName)
+        );
     }
 
     #[test]
     fn 作者名は50文字を超えられない() {
-        assert_eq!(CreatorName::new("a".repeat(MAX_CREATOR_NAME_LENGTH + 1)), Err(CreatorNameError::NameTooLong));
+        assert_eq!(
+            CreatorName::new("a".repeat(MAX_CREATOR_NAME_LENGTH + 1)),
+            Err(CreatorNameError::NameTooLong)
+        );
     }
 
     #[test]
@@ -179,7 +188,8 @@ mod test {
 
     #[test]
     fn アカウントが0個の作者を作成できる() {
-        let creator = Creator::create(name("作者名"), Vec::new()).expect("アカウント0個の作者は作成できるはず");
+        let creator = Creator::create(name("作者名"), Vec::new())
+            .expect("アカウント0個の作者は作成できるはず");
         assert!(creator.accounts().is_empty());
     }
 
@@ -192,7 +202,10 @@ mod test {
     #[test]
     fn 作者が同じサービスかつ同じ識別名のアカウントを持つことはできない() {
         let accounts = vec![x_account("aaa"), x_account("aaa")];
-        assert_eq!(Creator::create(name("作者名"), accounts).err(), Some(CreatorError::DuplicateAccount));
+        assert_eq!(
+            Creator::create(name("作者名"), accounts).err(),
+            Some(CreatorError::DuplicateAccount)
+        );
     }
 
     #[test]
@@ -223,18 +236,14 @@ mod test {
     #[test]
     fn Xのユーザー名は規則に反するとエラーになる() {
         let over = "a".repeat(16);
-        let cases = [
-            "",
-            over.as_str(),
-            "-",
-            "ab-",
-            "あいう",
-            "ａｂｃ",
-            "abé"
-        ];
+        let cases = ["", over.as_str(), "-", "ab-", "あいう", "ａｂｃ", "abé"];
         for h in cases {
             let result = Account::new(h.to_string(), SnsKind::X);
-            assert_eq!(result, Err(AccountHandleError::InvalidHandle), "無効なはずが通った: {h:?}")
+            assert_eq!(
+                result,
+                Err(AccountHandleError::InvalidHandle),
+                "無効なはずが通った: {h:?}"
+            )
         }
     }
 
@@ -252,7 +261,11 @@ mod test {
         let cases = ["", " "];
         for h in cases {
             let result = Account::new(h.to_string(), SnsKind::Pixiv);
-            assert_eq!(result, Err(AccountHandleError::InvalidHandle), "無効なはずが通った: {h:?}")
+            assert_eq!(
+                result,
+                Err(AccountHandleError::InvalidHandle),
+                "無効なはずが通った: {h:?}"
+            )
         }
     }
 }
