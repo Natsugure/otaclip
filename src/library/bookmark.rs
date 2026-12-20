@@ -45,3 +45,17 @@ pub enum PostIdError {
     #[error("不正な投稿IDです")]
     InvalidId,
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod test {
+    use super::*;
+
+    fn x_post_ref(id: &str) -> PostRef {
+        PostRef::new(id.to_string(), SnsKind::X).unwrap()
+    }
+
+    fn pixiv_post_ref(id: &str) -> PostRef {
+        PostRef::new(id.to_string(), SnsKind::Pixiv).unwrap()
+    }
+}
