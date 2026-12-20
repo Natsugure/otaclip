@@ -1,8 +1,9 @@
-use uuid::Uuid;
 use thiserror::Error;
+use uuid::Uuid;
 
 const MAX_LEN: usize = 64;
 
+#[derive(Debug)]
 pub struct Tag {
     id: TagId,
     name: TagName,
@@ -10,7 +11,10 @@ pub struct Tag {
 
 impl Tag {
     pub fn create(name: TagName) -> Self {
-        Self { id: TagId::new(), name }
+        Self {
+            id: TagId::new(),
+            name,
+        }
     }
 
     pub fn reconstruct(id: TagId, name: TagName) -> Self {
@@ -44,16 +48,26 @@ impl TagId {
 
 impl TagName {
     pub fn new(name: String) -> Result<Self, TagNameError> {
-        if name.is_empty() { return Err(TagNameError::Empty); }
-        if name.chars().count() > MAX_LEN { return Err(TagNameError::TooLong(name.chars().count())); }
-        
+        if name.is_empty() {
+            return Err(TagNameError::Empty);
+        }
+        if name.chars().count() > MAX_LEN {
+            return Err(TagNameError::TooLong(name.chars().count()));
+        }
+
         // 先頭・末尾の空白は許容しない
-        if name.trim() != name { return Err(TagNameError::InvalidWhitespace); }
+        if name.trim() != name {
+            return Err(TagNameError::InvalidWhitespace);
+        }
         let chars: Vec<char> = name.chars().collect();
 
         // 連続する空白は半角・全角ともに許容しない
-        let has_consecutive = chars.windows(2).any(|w| w[0].is_whitespace() && w[1].is_whitespace());
-        if has_consecutive { return Err(TagNameError::InvalidWhitespace); }
+        let has_consecutive = chars
+            .windows(2)
+            .any(|w| w[0].is_whitespace() && w[1].is_whitespace());
+        if has_consecutive {
+            return Err(TagNameError::InvalidWhitespace);
+        }
 
         Ok(Self(name))
     }
@@ -82,7 +96,10 @@ mod tests {
 
     #[test]
     fn タグ名が64文字を超えられない() {
-        assert_eq!(TagName::new("a".repeat(MAX_LEN + 1)), Err(TagNameError::TooLong(65)));
+        assert_eq!(
+            TagName::new("a".repeat(MAX_LEN + 1)),
+            Err(TagNameError::TooLong(65))
+        );
     }
 
     #[test]
@@ -97,32 +114,50 @@ mod tests {
 
     #[test]
     fn タグ名に先頭の半角空白を許容しない() {
-        assert_eq!(TagName::new(" タグの名前".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new(" タグの名前".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]
     fn タグ名に末尾の空白を許容しない() {
-        assert_eq!(TagName::new("タグの名前 ".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new("タグの名前 ".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]
     fn タグ名の先頭の全角空白を許容しない() {
-        assert_eq!(TagName::new("　タグの名前".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new("　タグの名前".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]
     fn タグ名に連続した半角空白を許容しない() {
-        assert_eq!(TagName::new("タグの  名前".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new("タグの  名前".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]
     fn タグ名に半角・空白が混在した連続空白を許容しない() {
-        assert_eq!(TagName::new("タグの 　名前".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new("タグの 　名前".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]
     fn 空白だけのタグ名を作成できない() {
-        assert_eq!(TagName::new(" ".to_string()), Err(TagNameError::InvalidWhitespace));
+        assert_eq!(
+            TagName::new(" ".to_string()),
+            Err(TagNameError::InvalidWhitespace)
+        );
     }
 
     #[test]

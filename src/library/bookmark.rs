@@ -1,13 +1,32 @@
-use crate::library::SnsKind;
+use crate::library::{Account, Creator, CreatorId, SnsKind, Tag};
 
+use chrono::{DateTime, Utc};
 use thiserror::Error;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BookmarkStatus {
-    AwaitingInfoBookmark,
-    AwaitingImagesBookmark,
-    CompleteBookmark,
-    UnavailableBookmark,
+    AwaitingInfo,
+    AwaitingImages {
+        attribution: Attribution,
+    },
+    Complete {
+        attribution: Attribution,
+        saved_images: Vec<SavedImage>,
+        cover_image: SavedImage,
+    },
+    Unavailable {
+        attribution: Option<Attribution>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Bookmark {
+    id: Uuid,
+    post_ref: PostRef,
+    tags: Vec<Tag>,
+    bookmarked_at: DateTime<Utc>,
+    status: BookmarkStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +66,71 @@ impl PostId {
 pub enum PostIdError {
     #[error("不正な投稿IDです")]
     InvalidId,
+}
+
+/// メタデータを反映した時点で決まる。あとから変わるのは作者だけ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attribution {
+    source_account: Account, // 変わらない事実
+    creator: CreatorId,      // ユーザーが変更できる帰属
+}
+
+impl Attribution {
+    pub fn new(source_account: Account, creator: CreatorId) -> Self {
+        Self {
+            source_account,
+            creator,
+        }
+    }
+    pub fn source_account(&self) -> &Account {
+        &self.source_account
+    }
+    pub fn creator(&self) -> &CreatorId {
+        &self.creator
+    }
+    pub fn change_creator(&mut self, creator: CreatorId) {
+        self.creator = creator;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedImage {
+    id: ImageId,
+    position: ImagePosition,
+}
+
+impl SavedImage {
+    pub fn new(id: Uuid, position: u8) -> Self {
+        Self {
+            id: ImageId::new(id),
+            position: ImagePosition::new(position),
+        }
+    }
+
+    pub fn id(&self) -> &ImageId {
+        &self.id
+    }
+    pub fn position(&self) -> &ImagePosition {
+        &self.position
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageId(Uuid);
+
+impl ImageId {
+    fn new(id: Uuid) -> Self {
+        Self(id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePosition(u8);
+
+impl ImagePosition {
+    fn new(num: u8) -> Self {
+        Self(num)
+    }
 }
 
 #[cfg(test)]
@@ -132,4 +216,7 @@ mod test {
             );
         }
     }
+
+    #[test]
+    fn ブックマーク内でpost_refとsource_accountのSnsKindが一致している() {}
 }
