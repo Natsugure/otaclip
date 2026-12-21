@@ -12,21 +12,101 @@ pub enum BookmarkStatus {
     },
     Complete {
         attribution: Attribution,
-        saved_images: Vec<SavedImage>,
-        cover_image: SavedImage,
+        saved_images: SavedImages,
     },
     Unavailable {
         attribution: Option<Attribution>,
     },
 }
 
+impl BookmarkStatus {
+    pub fn create_complete_bookmark(
+        attribution: Attribution,
+        saved_images: Vec<SavedImage>,
+        cover_image_id: ImageId,
+    ) -> Result<Self, BookmarkStatusError> {
+        if saved_images.is_empty() {
+            return Err(BookmarkStatusError::NoSavedImages);
+        }
+
+        let saved_images = SavedImages::new(saved_images, cover_image_id)?;
+
+        Ok(Self::Complete {
+            attribution,
+            saved_images,
+        })
+    }
+    pub fn create_awaiting_images_bookmark(attribution: Attribution) -> Self {
+        Self::AwaitingImages { attribution }
+    }
+    pub fn create_unavailable_bookmark(attribution: Option<Attribution>) -> Self {
+        Self::Unavailable { attribution }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum BookmarkStatusError {
+    #[error("Completeブックマークは画像を1枚以上持つ必要があります")]
+    NoSavedImages,
+
+    #[error(transparent)]
+    SavedImagesError(#[from] SavedImagesError),
+}
+
 #[derive(Debug)]
 pub struct Bookmark {
-    id: Uuid,
+    id: BookmarkId,
     post_ref: PostRef,
     tags: Vec<Tag>,
     bookmarked_at: DateTime<Utc>,
     status: BookmarkStatus,
+}
+
+impl Bookmark {
+    pub fn create(
+        post_id: String,
+        kind: SnsKind,
+        tags: Vec<Tag>,
+        bookmarked_at: DateTime<Utc>,
+        status: BookmarkStatus,
+    ) -> Result<Self, PostIdError> {
+        let post_ref = PostRef::new(post_id, kind)?;
+        Ok(Self {
+            id: BookmarkId::new(),
+            post_ref,
+            tags,
+            bookmarked_at,
+            status,
+        })
+    }
+
+    pub fn reconstruct(
+        id: BookmarkId,
+        post_ref: PostRef,
+        tags: Vec<Tag>,
+        bookmarked_at: DateTime<Utc>,
+        status: BookmarkStatus,
+    ) -> Self {
+        Self {
+            id,
+            post_ref,
+            tags,
+            bookmarked_at,
+            status,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkId(Uuid);
+
+impl BookmarkId {
+    pub fn new() -> Self {
+        Self(Uuid::now_v7())
+    }
+    pub fn reconstruct(id: Uuid) -> Self {
+        Self(id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +195,7 @@ impl SavedImage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImageId(Uuid);
 
 impl ImageId {
@@ -124,7 +204,7 @@ impl ImageId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd)]
 pub struct ImagePosition(u8);
 
 impl ImagePosition {
@@ -133,10 +213,40 @@ impl ImagePosition {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedImages {
+    images: Vec<SavedImage>,
+    cover_image_id: ImageId,
+}
+
+impl SavedImages {
+    pub fn new(images: Vec<SavedImage>, cover_image_id: ImageId) -> Result<Self, SavedImagesError> {
+        if !images.iter().any(|i| i.id == cover_image_id) {
+            return Err(SavedImagesError::InvalidCoverImage);
+        }
+        Ok(Self {
+            images,
+            cover_image_id,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum SavedImagesError {
+    #[error("カバー画像の指定IDが不正です")]
+    InvalidCoverImage,
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod test {
     use super::*;
+    use uuid::uuid;
+
+    fn generate_saved_image(position: u8) -> SavedImage {
+        let id = Uuid::now_v7();
+        return SavedImage::new(id, position);
+    }
 
     #[test]
     fn Xの投稿IDは20桁以内の自然数なら作成できる() {
@@ -218,5 +328,68 @@ mod test {
     }
 
     #[test]
-    fn ブックマーク内でpost_refとsource_accountのSnsKindが一致している() {}
+    #[ignore]
+    fn ブックマーク内でpost_refとsource_accountのSnsKindが一致している() {
+        todo!()
+    }
+
+    #[test]
+    #[ignore]
+    fn ブックマークはカバー画像を1枚持てる() {
+        todo!()
+    }
+
+    #[test]
+    #[ignore]
+    fn ブックマークはカバー画像を2枚以上持てない() {
+        todo!()
+    }
+
+    #[test]
+    #[ignore]
+    fn 揃ったブックマークは画像を空にできない() {
+        todo!()
+    }
+
+    #[test]
+    fn カバー画像は同一ブックマーク内に保存されていない画像を指定できない() {
+        let ids: Vec<Uuid> = vec![
+            uuid!("00000000-0000-0000-0000-ffff00000000"),
+            uuid!("00000000-0000-0000-0000-ffff00000001"),
+        ];
+
+        let images: Vec<SavedImage> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| SavedImage::new(*id, i as u8))
+            .collect();
+
+        let result = SavedImages::new(
+            images,
+            ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000002")),
+        );
+        assert_eq!(result, Err(SavedImagesError::InvalidCoverImage))
+    }
+
+    #[test]
+    fn ブックマーク内に保存された画像からカバー画像を指定できる() {
+        let ids: Vec<Uuid> = vec![
+            uuid!("00000000-0000-0000-0000-ffff00000000"),
+            uuid!("00000000-0000-0000-0000-ffff00000001"),
+        ];
+
+        let images: Vec<SavedImage> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| SavedImage::new(*id, i as u8))
+            .collect();
+
+        assert!(
+            SavedImages::new(
+                images,
+                ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000001")),
+            )
+            .is_ok(),
+        );
+    }
 }
