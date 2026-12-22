@@ -1,6 +1,7 @@
-use crate::library::{Account, Creator, CreatorId, SnsKind, Tag};
+use crate::library::{Account, CreatorId, SnsKind, Tag};
 
 use chrono::{DateTime, Utc};
+use std::collections::HashSet;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -25,10 +26,6 @@ impl BookmarkStatus {
         saved_images: Vec<SavedImage>,
         cover_image_id: ImageId,
     ) -> Result<Self, BookmarkStatusError> {
-        if saved_images.is_empty() {
-            return Err(BookmarkStatusError::NoSavedImages);
-        }
-
         let saved_images = SavedImages::new(saved_images, cover_image_id)?;
 
         Ok(Self::Complete {
@@ -46,9 +43,6 @@ impl BookmarkStatus {
 
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum BookmarkStatusError {
-    #[error("Completeブックマークは画像を1枚以上持つ必要があります")]
-    NoSavedImages,
-
     #[error(transparent)]
     SavedImagesError(#[from] SavedImagesError),
 }
@@ -68,7 +62,6 @@ impl Bookmark {
         kind: SnsKind,
         tags: Vec<Tag>,
         bookmarked_at: DateTime<Utc>,
-        status: BookmarkStatus,
     ) -> Result<Self, PostIdError> {
         let post_ref = PostRef::new(post_id, kind)?;
         Ok(Self {
@@ -76,7 +69,7 @@ impl Bookmark {
             post_ref,
             tags,
             bookmarked_at,
-            status,
+            status: BookmarkStatus::AwaitingInfo,
         })
     }
 
@@ -195,7 +188,7 @@ impl SavedImage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageId(Uuid);
 
 impl ImageId {
@@ -204,7 +197,7 @@ impl ImageId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImagePosition(u8);
 
 impl ImagePosition {
@@ -221,9 +214,24 @@ pub struct SavedImages {
 
 impl SavedImages {
     pub fn new(images: Vec<SavedImage>, cover_image_id: ImageId) -> Result<Self, SavedImagesError> {
+        if images.is_empty() {
+            return Err(SavedImagesError::NoSavedImages);
+        }
+
         if !images.iter().any(|i| i.id == cover_image_id) {
             return Err(SavedImagesError::InvalidCoverImage);
         }
+
+        let distinct_images: HashSet<ImageId> = images.iter().map(|i| i.id).collect();
+        if distinct_images.len() != images.len() {
+            return Err(SavedImagesError::DuplicateImage);
+        }
+
+        let distinct_positions: HashSet<ImagePosition> = images.iter().map(|i| i.position).collect();
+        if distinct_positions.len() != images.len() {
+            return Err(SavedImagesError::DuplicatePosition);
+        }
+
         Ok(Self {
             images,
             cover_image_id,
@@ -235,6 +243,13 @@ impl SavedImages {
 pub enum SavedImagesError {
     #[error("カバー画像の指定IDが不正です")]
     InvalidCoverImage,
+    #[error("Completeブックマークは画像を1枚以上持つ必要があります")]
+    NoSavedImages,
+    #[error("重複した画像IDが含まれています")]
+    DuplicateImage,
+    #[error("重複した並び順が含まれています")]
+    DuplicatePosition
+    
 }
 
 #[cfg(test)]
@@ -243,9 +258,14 @@ mod test {
     use super::*;
     use uuid::uuid;
 
-    fn generate_saved_image(position: u8) -> SavedImage {
-        let id = Uuid::now_v7();
-        return SavedImage::new(id, position);
+    /// 固定のUUIDからSavedImageを生成する共通ヘルパー
+    fn generate_images() -> Vec<SavedImage> {
+        let ids: Vec<Uuid> = vec![
+            uuid!("00000000-0000-0000-0000-ffff00000000"),
+            uuid!("00000000-0000-0000-0000-ffff00000001"),
+        ];
+
+        ids.iter().enumerate().map(|(i, id)| SavedImage::new(*id, i as u8)).collect()
     }
 
     #[test]
@@ -346,23 +366,14 @@ mod test {
     }
 
     #[test]
-    #[ignore]
     fn 揃ったブックマークは画像を空にできない() {
-        todo!()
+        let result = SavedImages::new(vec![], ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000000")));
+        assert_eq!(result, Err(SavedImagesError::NoSavedImages))
     }
 
     #[test]
     fn カバー画像は同一ブックマーク内に保存されていない画像を指定できない() {
-        let ids: Vec<Uuid> = vec![
-            uuid!("00000000-0000-0000-0000-ffff00000000"),
-            uuid!("00000000-0000-0000-0000-ffff00000001"),
-        ];
-
-        let images: Vec<SavedImage> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| SavedImage::new(*id, i as u8))
-            .collect();
+        let images = generate_images();
 
         let result = SavedImages::new(
             images,
@@ -373,16 +384,7 @@ mod test {
 
     #[test]
     fn ブックマーク内に保存された画像からカバー画像を指定できる() {
-        let ids: Vec<Uuid> = vec![
-            uuid!("00000000-0000-0000-0000-ffff00000000"),
-            uuid!("00000000-0000-0000-0000-ffff00000001"),
-        ];
-
-        let images: Vec<SavedImage> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| SavedImage::new(*id, i as u8))
-            .collect();
+        let images = generate_images();
 
         assert!(
             SavedImages::new(
