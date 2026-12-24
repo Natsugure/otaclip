@@ -26,7 +26,7 @@ impl BookmarkStatus {
         saved_images: Vec<SavedImage>,
         cover_image_id: ImageId,
     ) -> Result<Self, BookmarkStatusError> {
-        let saved_images = SavedImages::new(saved_images, cover_image_id)?;
+        let saved_images = SavedImages::new(saved_images, Some(cover_image_id))?;
 
         Ok(Self::Complete {
             attribution,
@@ -88,6 +88,50 @@ impl Bookmark {
             status,
         }
     }
+
+    /// メタデータを反映するメソッド。statusがAwaitingInfoからAwaitingImageになる。
+    pub fn reflect_metadata(&mut self, attribution: Attribution) -> Result<(), BookmarkError> {
+        match self.status {
+            BookmarkStatus::AwaitingInfo => {
+                self.status = BookmarkStatus::AwaitingImages { attribution };
+                Ok(())
+            }
+            _ => Err(BookmarkError::InvalidStatusTransition),
+        }
+    }
+
+    pub fn change_saved_images(&mut self, images: Vec<SavedImage>, cover_image_id: Option<ImageId>) -> Result<(), BookmarkError> {
+        match &mut self.status {
+            BookmarkStatus::Complete { saved_images, .. } => {
+                let cover_image_id = cover_image_id.unwrap_or(saved_images.cover_image_id);
+                *saved_images = SavedImages::new(images, Some(cover_image_id))?;
+                Ok(())
+            }
+            _ => Err(BookmarkError::InvalidStatusTransition),
+        }
+    }
+
+    /// 画像を保存してstatusをcompleteにするメソッド。すでに一度取得済みのブックマークに画像を保存する場合は、change_saved_imagesを使用する。
+    pub fn save_images(&mut self, images: Vec<SavedImage>, cover_image_id: Option<ImageId>) -> Result<(), BookmarkError> {
+        let BookmarkStatus::AwaitingImages { attribution } = &self.status else {
+            return Err(BookmarkError::InvalidStatusTransition)
+        };
+        
+        let saved_images = SavedImages::new(images, cover_image_id)?;
+        self.status = BookmarkStatus::Complete {
+            attribution: attribution.clone(),
+            saved_images,
+        };
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum BookmarkError {
+    #[error("ブックマークのステータス遷移が不正です")]
+    InvalidStatusTransition,
+    #[error(transparent)]
+    SavedImagesError(#[from] SavedImagesError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,10 +257,9 @@ pub struct SavedImages {
 }
 
 impl SavedImages {
-    pub fn new(images: Vec<SavedImage>, cover_image_id: ImageId) -> Result<Self, SavedImagesError> {
-        if images.is_empty() {
-            return Err(SavedImagesError::NoSavedImages);
-        }
+    pub fn new(images: Vec<SavedImage>, cover_image_id: Option<ImageId>) -> Result<Self, SavedImagesError> {
+        let first = images.iter().min_by_key(|i| i.position.0).ok_or(SavedImagesError::NoSavedImages)?;
+        let cover_image_id = cover_image_id.unwrap_or(first.id);
 
         if !images.iter().any(|i| i.id == cover_image_id) {
             return Err(SavedImagesError::InvalidCoverImage);
@@ -354,20 +397,8 @@ mod test {
     }
 
     #[test]
-    #[ignore]
-    fn ブックマークはカバー画像を1枚持てる() {
-        todo!()
-    }
-
-    #[test]
-    #[ignore]
-    fn ブックマークはカバー画像を2枚以上持てない() {
-        todo!()
-    }
-
-    #[test]
     fn 揃ったブックマークは画像を空にできない() {
-        let result = SavedImages::new(vec![], ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000000")));
+        let result = SavedImages::new(vec![], Some(ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000000"))));
         assert_eq!(result, Err(SavedImagesError::NoSavedImages))
     }
 
@@ -377,7 +408,7 @@ mod test {
 
         let result = SavedImages::new(
             images,
-            ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000002")),
+            Some(ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000002"))),
         );
         assert_eq!(result, Err(SavedImagesError::InvalidCoverImage))
     }
@@ -389,9 +420,214 @@ mod test {
         assert!(
             SavedImages::new(
                 images,
-                ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000001")),
+                Some(ImageId::new(uuid!("00000000-0000-0000-0000-ffff00000001"))),
             )
             .is_ok(),
         );
+    }
+
+    #[test]
+    fn カバーは指定がなければpositionの最小の画像になる() {
+        let first = SavedImage::new(Uuid::from_u128(1), 0);
+        let second = SavedImage::new(Uuid::from_u128(2), 1);
+        let first_id = *first.id();
+
+        let result = SavedImages::new(vec![second, first], None); // Vecの先頭とpositionの最小をずらす
+
+        assert_eq!(result.unwrap().cover_image_id, first_id)
+    }
+
+    #[test]
+    fn 保存画像は同じ画像IDを重複して持てない() {
+        let images = vec![
+            SavedImage::new(Uuid::from_u128(1), 0),
+            SavedImage::new(Uuid::from_u128(1), 1),
+        ];
+
+        let result = SavedImages::new(images, None);
+
+        assert_eq!(result, Err(SavedImagesError::DuplicateImage));
+    }
+
+    #[test]
+    fn 保存画像は同じ並び順を重複して持てない() {
+        let images = vec![
+            SavedImage::new(Uuid::from_u128(1), 0),
+            SavedImage::new(Uuid::from_u128(2), 0),
+        ];
+
+        let result = SavedImages::new(images, None);
+
+        assert_eq!(result, Err(SavedImagesError::DuplicatePosition));
+    }
+
+    fn generate_attribution() -> Attribution {
+        let account = Account::new("test_user".to_string(), SnsKind::X).unwrap();
+        Attribution::new(account, CreatorId::new())
+    }
+
+    fn generate_bookmark(status: BookmarkStatus) -> Bookmark {
+        Bookmark::reconstruct(
+            BookmarkId::new(),
+            PostRef::new("1".to_string(), SnsKind::X).unwrap(),
+            vec![],
+            DateTime::UNIX_EPOCH,
+            status,
+        )
+    }
+
+    /// 渡した画像を保存済みのブックマークを生成する。カバーはpositionが最小の画像になる
+    fn generate_complete_bookmark(images: Vec<SavedImage>) -> Bookmark {
+        generate_bookmark(BookmarkStatus::Complete {
+            attribution: generate_attribution(),
+            saved_images: SavedImages::new(images, None).unwrap(),
+        })
+    }
+
+    #[test]
+    fn 画像待ちのブックマークに画像を保存すると揃ったブックマークになる() {
+        let attribution = generate_attribution();
+        let images = generate_images();
+        let cover_id = *images[1].id();
+        let mut bookmark = generate_bookmark(BookmarkStatus::AwaitingImages {
+            attribution: attribution.clone(),
+        });
+
+        let result = bookmark.save_images(images.clone(), Some(cover_id));
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            bookmark.status,
+            BookmarkStatus::Complete {
+                attribution,
+                saved_images: SavedImages {
+                    images,
+                    cover_image_id: cover_id,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn 画像待ち以外のブックマークには画像を保存できない() {
+        let statuses = [
+            BookmarkStatus::AwaitingInfo,
+            BookmarkStatus::Complete {
+                attribution: generate_attribution(),
+                saved_images: SavedImages::new(generate_images(), None).unwrap(),
+            },
+            BookmarkStatus::Unavailable { attribution: None },
+        ];
+
+        for status in statuses {
+            let mut bookmark = generate_bookmark(status.clone());
+
+            let result = bookmark.save_images(generate_images(), None);
+
+            assert_eq!(
+                result,
+                Err(BookmarkError::InvalidStatusTransition),
+                "保存できないはずが通った: {status:?}"
+            );
+            assert_eq!(bookmark.status, status);
+        }
+    }
+
+    #[test]
+    fn 画像の保存に失敗したブックマークは画像待ちのまま残る() {
+        let status = BookmarkStatus::AwaitingImages {
+            attribution: generate_attribution(),
+        };
+        let mut bookmark = generate_bookmark(status.clone());
+
+        let result = bookmark.save_images(vec![], None);
+
+        assert_eq!(
+            result,
+            Err(BookmarkError::SavedImagesError(
+                SavedImagesError::NoSavedImages
+            ))
+        );
+        assert_eq!(bookmark.status, status);
+    }
+
+    #[test]
+    fn 保存画像を変えるときカバーの指定がなければ今のカバーのままになる() {
+        let cover = SavedImage::new(Uuid::from_u128(1), 1);
+        let cover_id = *cover.id();
+        let mut bookmark = generate_complete_bookmark(vec![cover.clone()]);
+
+        // 今のカバーよりpositionが小さい画像を足し、既定のカバーと区別する
+        let added = SavedImage::new(Uuid::from_u128(2), 0);
+        let images = vec![added, cover];
+        let result = bookmark.change_saved_images(images.clone(), None);
+
+        assert_eq!(result, Ok(()));
+        let BookmarkStatus::Complete { saved_images, .. } = &bookmark.status else {
+            panic!("揃ったブックマークのままのはず: {:?}", bookmark.status);
+        };
+        assert_eq!(saved_images.images, images);
+        assert_eq!(saved_images.cover_image_id, cover_id);
+    }
+
+    #[test]
+    fn 保存画像を変えるとき新しいカバーを指定すれば今のカバーを外せる() {
+        let old_cover = SavedImage::new(Uuid::from_u128(1), 0);
+        let mut bookmark = generate_complete_bookmark(vec![old_cover]);
+
+        let second = SavedImage::new(Uuid::from_u128(2), 1);
+        let new_cover = SavedImage::new(Uuid::from_u128(3), 2);
+        let new_cover_id = *new_cover.id();
+        let images = vec![second, new_cover];
+        let result = bookmark.change_saved_images(images.clone(), Some(new_cover_id));
+
+        assert_eq!(result, Ok(()));
+        let BookmarkStatus::Complete { saved_images, .. } = &bookmark.status else {
+            panic!("揃ったブックマークのままのはず: {:?}", bookmark.status);
+        };
+        assert_eq!(saved_images.images, images);
+        assert_eq!(saved_images.cover_image_id, new_cover_id);
+    }
+
+    #[test]
+    fn 新しいカバーを指定せずに今のカバーを外すと失敗し元の保存画像が残る() {
+        let cover = SavedImage::new(Uuid::from_u128(1), 0);
+        let other = SavedImage::new(Uuid::from_u128(2), 1);
+        let mut bookmark = generate_complete_bookmark(vec![cover, other.clone()]);
+        let before = bookmark.status.clone();
+
+        let result = bookmark.change_saved_images(vec![other], None);
+
+        assert_eq!(
+            result,
+            Err(BookmarkError::SavedImagesError(
+                SavedImagesError::InvalidCoverImage
+            ))
+        );
+        assert_eq!(bookmark.status, before);
+    }
+
+    #[test]
+    fn 揃ったブックマーク以外の保存画像は変えられない() {
+        let statuses = [
+            BookmarkStatus::AwaitingInfo,
+            BookmarkStatus::AwaitingImages {
+                attribution: generate_attribution(),
+            },
+            BookmarkStatus::Unavailable { attribution: None },
+        ];
+
+        for status in statuses {
+            let mut bookmark = generate_bookmark(status.clone());
+
+            let result = bookmark.change_saved_images(generate_images(), None);
+
+            assert_eq!(
+                result,
+                Err(BookmarkError::InvalidStatusTransition),
+                "変えられないはずが通った: {status:?}"
+            );
+            assert_eq!(bookmark.status, status);
+        }
     }
 }

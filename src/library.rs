@@ -5,7 +5,7 @@ mod sns;
 mod tag;
 
 pub use account::{Account, AccountHandle, AccountHandleError};
-pub use bookmark::{PostId, PostRef};
+pub use bookmark::{PostId, PostRef, SavedImages, SavedImage, BookmarkStatus, Bookmark};
 pub use creator::{Creator, CreatorId, CreatorName};
 pub use sns::SnsKind;
 pub use tag::{Tag, TagId, TagName};
