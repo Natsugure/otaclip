@@ -75,6 +75,9 @@ impl Bookmark {
         self.saved_images = SavedImages::new(images, Some(cover_image_id))?;
         Ok(())
     }
+
+    // TODO: タグを変更するメソッド
+    // TODO: 作者の統合・分割を行うためのメソッド
 }
 
 #[derive(Debug, PartialEq, Eq, Error)]
