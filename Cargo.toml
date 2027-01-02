@@ -6,4 +6,5 @@ edition = "2024"
 [dependencies]
 chrono = "0.4.46"
 thiserror = "2.0.21"
+url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v7"] }

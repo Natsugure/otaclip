@@ -1,4 +1,5 @@
 use crate::library::{CreatorId, Tag};
+use url::{Url};
 
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
@@ -91,7 +92,31 @@ impl BookmarkId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceUrl(String);
 
-// TODO: httpかhttpsのURLだけを受け付けるSourceUrl::newを実装する
+impl SourceUrl {
+    pub fn new(url_string: String) -> Result<Self, SourceUrlError> {
+        let Ok(url) = Url::parse(&url_string) else {
+            return Err(SourceUrlError::InvalidUrlString(url_string));
+        };
+
+        if !(url.scheme() == "http" || url.scheme() == "https") {
+            return Err(SourceUrlError::InvalidUrlString(url_string));
+        }
+
+        // Url::parseは前後の空白を除去してURLを解釈するが、
+        // 文字列としてURLを保存する際に空白や改行があるのは望ましくないため、別途検査してエラーで返す
+        if url_string.chars().any(char::is_whitespace) {
+            return Err(SourceUrlError::InvalidUrlString(url_string));
+        }
+
+        Ok(Self(url_string))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum SourceUrlError {
+    #[error("httpかhttpsの正しいURLではありません")]
+    InvalidUrlString(String)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedImage {
@@ -183,6 +208,40 @@ pub enum SavedImagesError {
 mod test {
     use super::*;
     use uuid::uuid;
+
+    #[test]
+    fn httpまたはhttpsから始まるURLをSourceUrlにできる() {
+        let cases = [
+           "http://example.com",
+           "https://example.com",
+           "https://example.com/post/123456",
+           "HTTPS://example.com", // URLのスキームは大文字小文字を区別しない
+           "https://example.com/作品" // URLに日本語を含んでも、Url::parseがURLエンコードするので通る
+        ];
+        for url in cases {
+            let result = SourceUrl::new(url.to_string());
+            assert_eq!(result, Ok(SourceUrl(url.to_string())), "有効なはずなのに通らなかった: {url:?}")
+        }
+    }
+
+    #[test]
+    fn httpまたはhttpsから始まるURL以外はSourceUrlにできない() {
+        let cases = [
+            "https://",
+            "ftp://example.com",
+            "javascript:alert(1)",
+            "shortcuts://xxxxxxxxxxxx",
+            "https://exa mple.com", // ホストの途中に空白を含む
+            "https://example.com/ab cd", //パスの途中に空白を含む
+            " https://example.com", // 先頭に空白を含む
+            
+        ];
+
+        for url in cases {
+            let result = SourceUrl::new(url.to_string());
+            assert_eq!(result, Err(SourceUrlError::InvalidUrlString(url.to_string())), "無効なはずなのに通った: {url:?}")
+        }
+    }
 
     /// 固定のUUIDからSavedImageを生成する共通ヘルパー
     fn generate_saved_images() -> Vec<SavedImage> {
